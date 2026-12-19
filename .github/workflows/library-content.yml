@@ -1,0 +1,42 @@
+name: Publish library books and song corrections
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'content/song-edits/**'
+      - 'content/books/**'
+      - 'scripts/publish_library_content.py'
+      - '.github/workflows/library-content.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-hphc-library-main
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - name: Validate and publish changed manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -m unittest discover -s scripts -p test_publish_library_content.py
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin refs/heads/main
+            git reset --hard FETCH_HEAD
+            python3 scripts/publish_library_content.py
+            git diff --quiet -- content/manifest.json && exit 0
+            git add -- content/manifest.json
+            git commit -m 'Publish HPHC Library content revision'
+            if git push origin HEAD:refs/heads/main; then exit 0; fi
+            sleep 2
+          done
+          exit 1
