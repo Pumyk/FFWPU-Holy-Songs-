@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,7 +85,7 @@ fun ExpositionScreen(book: Book, modifier: Modifier = Modifier) {
                 fontSize = 13.sp,
             )
         }
-        open != null -> ChapterReader(open, text, modifier)
+        open != null -> ChapterReader(open, onContents = { chapter = null }, modifier = modifier)
         else -> ChapterList(
             book = text,
             query = query,
@@ -109,8 +110,8 @@ private fun ChapterList(
             val hit = ch.blocks.firstOrNull { it.text.contains(query, true) }
             when {
                 ch.title.contains(query, true) ->
-                    ChapterHit(ch, "in the chapter title", 0)
-                hit != null -> ChapterHit(ch, snippet(hit.text, query), countMentions(ch, query))
+                    ChapterHit(ch, hit?.let { snippet(it.text, query) }.orEmpty())
+                hit != null -> ChapterHit(ch, snippet(hit.text, query))
                 else -> null
             }
         }
@@ -122,7 +123,7 @@ private fun ChapterList(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Text(book.title, fontFamily = Lora, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp)
+            Text(book.title, fontFamily = Inter, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp)
             if (book.author.isNotBlank()) {
                 Text(
                     book.author,
@@ -132,14 +133,6 @@ private fun ChapterList(
                     modifier = Modifier.padding(top = 3.dp),
                 )
             }
-            Text(
-                "${book.chapters.size} chapters · offline",
-                fontFamily = Ui,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 2.dp),
-            )
             Spacer(Modifier.height(12.dp))
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(50)) {
                 Row(
@@ -155,7 +148,7 @@ private fun ChapterList(
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text(
-                                "Search the whole book",
+                                "Search chapters",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 13.sp,
                             )
@@ -177,15 +170,8 @@ private fun ChapterList(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            if (query.length >= 2) {
-                Text(
-                    "${hits.sumOf { it.mentions }} matches in ${hits.size} chapters",
-                    fontFamily = Ui,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(4.dp))
-            }
+            if (query.length < 2) Text("Contents", style = MaterialTheme.typography.titleLarge)
+            else if (hits.isEmpty()) Text("No matches", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (query.length >= 2) {
             items(hits, key = { "hit-${it.chapter.id}" }) { hit ->
@@ -202,12 +188,12 @@ private fun ChapterList(
                     Column(Modifier.padding(13.dp)) {
                         Text(
                             hit.chapter.title,
-                            fontFamily = Lora,
+                            fontFamily = Inter,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 19.sp,
                         )
-                        Text(
+                        if (hit.preview.isNotBlank()) Text(
                             hit.preview,
                             fontFamily = Ui,
                             fontSize = 11.5.sp,
@@ -230,22 +216,15 @@ private fun ChapterList(
                     Column(Modifier.weight(1f)) {
                         Text(
                             ch.title,
-                            fontFamily = Lora,
+                            fontFamily = Inter,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             lineHeight = 21.sp,
                         )
-                        Text(
-                            "${ch.blocks.size} passages",
-                            fontFamily = Ui,
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 1.dp),
-                        )
                     }
                     Text(
                         "›",
-                        fontFamily = Lora,
+                        fontFamily = Inter,
                         fontSize = 20.sp,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -256,10 +235,7 @@ private fun ChapterList(
     }
 }
 
-private data class ChapterHit(val chapter: Chapter, val preview: String, val mentions: Int)
-
-private fun countMentions(chapter: Chapter, query: String): Int =
-    chapter.blocks.count { it.text.contains(query, true) }
+private data class ChapterHit(val chapter: Chapter, val preview: String)
 
 private fun snippet(text: String, query: String): String {
     val at = text.indexOf(query, ignoreCase = true)
@@ -274,7 +250,7 @@ private fun snippet(text: String, query: String): String {
 }
 
 @Composable
-private fun ChapterReader(chapter: Chapter, book: StructuredBook, modifier: Modifier = Modifier) {
+private fun ChapterReader(chapter: Chapter, onContents: () -> Unit, modifier: Modifier = Modifier) {
     var scale by remember(chapter.id) { mutableFloatStateOf(1f) }
     val body = 17f * scale
     val leading = body * 1.72f
@@ -285,17 +261,12 @@ private fun ChapterReader(chapter: Chapter, book: StructuredBook, modifier: Modi
             .pinchToZoom { factor -> scale = (scale * factor).coerceIn(0.85f, 1.8f) },
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
-            Text(
-                book.title.uppercase(),
-                fontFamily = Ui,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            TextButton(onClick = onContents, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text("Contents")
+            }
             Text(
                 chapter.title,
-                fontFamily = Lora,
+                fontFamily = Inter,
                 fontSize = 23.sp,
                 lineHeight = 29.sp,
                 fontWeight = FontWeight.Bold,
@@ -311,7 +282,7 @@ private fun ChapterReader(chapter: Chapter, book: StructuredBook, modifier: Modi
                 when (block.type) {
                     "h1" -> Text(
                         block.text,
-                        fontFamily = Lora,
+                        fontFamily = Inter,
                         fontSize = (body + 6).sp,
                         lineHeight = (leading + 6).sp,
                         fontWeight = FontWeight.Bold,
@@ -320,7 +291,7 @@ private fun ChapterReader(chapter: Chapter, book: StructuredBook, modifier: Modi
                     )
                     "h2" -> Text(
                         block.text,
-                        fontFamily = Lora,
+                        fontFamily = Inter,
                         fontSize = (body + 2).sp,
                         lineHeight = (leading + 2).sp,
                         fontWeight = FontWeight.Bold,
@@ -328,7 +299,7 @@ private fun ChapterReader(chapter: Chapter, book: StructuredBook, modifier: Modi
                     )
                     else -> Text(
                         block.text,
-                        fontFamily = Lora,
+                        fontFamily = Inter,
                         fontSize = body.sp,
                         lineHeight = leading.sp,
                         letterSpacing = 0.1.sp,

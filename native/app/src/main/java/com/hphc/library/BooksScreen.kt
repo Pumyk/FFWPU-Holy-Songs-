@@ -3,12 +3,14 @@ package com.hphc.library
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,8 +28,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
@@ -41,21 +46,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,15 +74,24 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -92,16 +107,22 @@ fun BooksScreen(
     prefs: LibraryPrefs,
     onOpen: (Book) -> Unit,
 ) {
-    val shelf = Data.bundledBooks + remoteBooks
+    var search by rememberSaveable { mutableStateOf("") }
+    val shelf = remember(remoteBooks, search) {
+        val q = search.trim()
+        (Data.bundledBooks + remoteBooks).filter {
+            q.isEmpty() || it.title.contains(q, true) || it.author.contains(q, true)
+        }
+    }
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         item {
-            Text("Books", fontFamily = Lora, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text("Bookshelf", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Full texts, offline",
+                    "Bundled books are available offline",
                     color = MaterialTheme.colorScheme.primary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -116,11 +137,27 @@ fun BooksScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Search books") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = if (search.isNotBlank()) {
+                    { IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear search") } }
+                } else null,
+                shape = RoundedCornerShape(16.dp),
+            )
+        }
+        if (shelf.isEmpty()) item {
+            Text("No matching books.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp))
         }
         items(shelf, key = { it.id }) { book ->
             val total = if (book.structured) 0 else prefs.pdfTotal(book.id)
-            val page = prefs.pdfPage(book.id)
-            val started = total > 0 && page > 0
+            val page = (prefs.pdfPage(book.id) + 1).coerceAtMost(total.coerceAtLeast(1))
+            val started = total > 0
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(16.dp),
@@ -132,9 +169,9 @@ fun BooksScreen(
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             shape = CircleShape,
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(46.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -151,7 +188,7 @@ fun BooksScreen(
                         }
                         Spacer(Modifier.width(13.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(book.title, fontFamily = Lora, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(book.title, fontFamily = Inter, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             if (book.author.isNotBlank()) {
                                 Text(
                                     book.author,
@@ -163,7 +200,7 @@ fun BooksScreen(
                                 when {
                                     book.structured -> book.note
                                     started -> "Page $page of $total"
-                                    book.remote -> "From the cloud · tap to open"
+                                    book.remote -> "Downloads when opened"
                                     else -> book.note
                                 },
                                 fontSize = 11.sp,
@@ -234,17 +271,20 @@ private fun filterLabel(mode: Int): String = when (mode) {
  */
 @Composable
 fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
+    key(book.id) { PdfBookReader(book, prefs) }
+}
+
+@Composable
+private fun PdfBookReader(book: Book, prefs: LibraryPrefs) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var file by remember { mutableStateOf<File?>(null) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
 
-    var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
-    var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
-    var pageCount by remember { mutableIntStateOf(0) }
-    val pageRatio = remember { mutableStateMapOf<Int, Float>() }
-    val bitmaps = remember { mutableStateMapOf<Int, Bitmap>() }
+    var document by remember { mutableStateOf<PdfBookDocument?>(null) }
+    val pageCount = document?.pageCount ?: 0
+    var pageRatios by remember { mutableStateOf<List<Float>>(emptyList()) }
     val state = rememberLazyListState(
         initialFirstVisibleItemIndex = prefs.pdfPage(book.id),
     )
@@ -257,48 +297,56 @@ fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
     var jumpOpen by remember { mutableStateOf(false) }
     var marksOpen by remember { mutableStateOf(false) }
     var marks by remember { mutableStateOf(prefs.bookmarks(book.id)) }
-    var zoomPage by remember { mutableStateOf<Int?>(null) }
+    var zoomPage by remember { mutableStateOf<Pair<Int, Bitmap>?>(null) }
 
-    LaunchedEffect(book.id) {
-        val f = withContext(Dispatchers.IO) { Data.pdfFile(ctx, book) }
-        file = f
-        failed = f == null
-        loading = false
+    LaunchedEffect(book.id, loadAttempt) {
+        loading = true
+        failed = false
+        document = null
+        var opened: PdfBookDocument? = null
+        try {
+            val ratios = withContext(Dispatchers.IO) {
+                val file = Data.pdfFile(ctx, book) ?: return@withContext emptyList()
+                val pdf = PdfBookDocument(file)
+                opened = pdf
+                pdf.pageRatios()
+            }
+            val pdf = opened
+            if (pdf != null && ratios.isNotEmpty()) {
+                pageRatios = ratios
+                prefs.setPdfTotal(book.id, pdf.pageCount)
+                document = pdf
+                loading = false
+                awaitCancellation()
+            } else {
+                failed = true
+                loading = false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+            loading = false
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { opened?.close() }
+        }
     }
 
-    DisposableEffect(file) {
-        val f = file
-        if (f == null) return@DisposableEffect onDispose { }
-        val descriptor = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-        val r = PdfRenderer(descriptor)
-        pfd = descriptor
-        renderer = r
-        pageCount = r.pageCount
-        prefs.setPdfTotal(book.id, r.pageCount)
-        for (i in 0 until r.pageCount) {
-            r.openPage(i).use { p -> pageRatio[i] = p.width.toFloat() / p.height.toFloat() }
-        }
-        onDispose {
-            bitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
-            runCatching { renderer?.close() }
-            runCatching { pfd?.close() }
-            renderer = null
-            pfd = null
+    LaunchedEffect(book.id, loading, failed) {
+        if (!loading && !failed) {
+            snapshotFlow { state.firstVisibleItemIndex }.collect { idx ->
+                prefs.setPdfPage(book.id, idx)
+            }
         }
     }
 
-    LaunchedEffect(book.id) {
-        snapshotFlow { state.firstVisibleItemIndex }.collect { idx ->
-            prefs.setPdfPage(book.id, idx)
-        }
-    }
-
-    val results = remember(query, pageTexts) {
+    val results = remember(query, pageTexts, pageCount) {
         if (query.length < 2 || pageTexts == null) emptyList()
-        else pageTexts.withIndex()
+        else pageTexts.asSequence().take(pageCount).withIndex()
             .filter { it.value.contains(query, true) }
             .take(40)
             .map { it.index to it.value }
+            .toList()
     }
 
     if (jumpOpen && pageCount > 0) {
@@ -336,20 +384,14 @@ fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
         )
     }
 
-    val zoomIndex = zoomPage
-    if (zoomIndex != null) {
-        val bmp = bitmaps[zoomIndex]
-        if (bmp != null) {
-            ZoomPageDialog(
-                bitmap = bmp,
-                colorFilter = pdfFilter(filter),
-                page = zoomIndex + 1,
-                total = pageCount,
-                onClose = { zoomPage = null },
-            )
-        } else {
-            LaunchedEffect(zoomIndex) { zoomPage = null }
-        }
+    zoomPage?.let { (index, bitmap) ->
+        ZoomPageDialog(
+            bitmap = bitmap,
+            colorFilter = pdfFilter(filter),
+            page = index + 1,
+            total = pageCount,
+            onClose = { zoomPage = null },
+        )
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -364,32 +406,28 @@ fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
                     .weight(1f)
                     .padding(start = 6.dp),
             ) {
-                Text(book.title, fontFamily = Lora, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text(
-                    when {
-                        loading -> "preparing…"
-                        failed -> "couldn't load this book"
-                        else -> "page ${state.firstVisibleItemIndex + 1} / $pageCount"
-                    },
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    book.title,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (loading || failed) {
+                    Text(
+                        if (loading) "Preparing…" else "Couldn't load this book",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             AidChip(filterLabel(filter), filter != 0) {
                 filter = (filter + 1) % 3
                 prefs.pdfFilter = filter
             }
             Spacer(Modifier.width(6.dp))
-            IconButton(onClick = { jumpOpen = true }, modifier = Modifier.size(34.dp)) {
-                Text(
-                    "#",
-                    fontFamily = Ui,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            IconButton(onClick = { marksOpen = true }, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = { marksOpen = true }, enabled = pageCount > 0) {
                 Icon(
                     if (marks.any { it.page == state.firstVisibleItemIndex + 1 }) {
                         Icons.Default.Bookmark
@@ -402,13 +440,48 @@ fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
                 )
             }
             if (pageTexts != null) {
-                IconButton(onClick = { searchOpen = !searchOpen }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { searchOpen = !searchOpen }, enabled = pageCount > 0) {
                     Icon(
                         if (searchOpen) Icons.Default.Close else Icons.Default.Search,
                         "Search in book",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(17.dp),
                     )
+                }
+            }
+        }
+        if (!loading && !failed && pageCount > 0) {
+            val current = state.firstVisibleItemIndex.coerceIn(0, pageCount - 1)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    IconButton(
+                        onClick = { scope.launch { state.scrollToItem(current - 1) } },
+                        enabled = current > 0,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous page")
+                    }
+                    TextButton(
+                        onClick = { jumpOpen = true },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Page ${current + 1} of $pageCount, jump to page"
+                        },
+                    ) {
+                        Text("Page ${current + 1} / $pageCount", fontWeight = FontWeight.SemiBold)
+                    }
+                    IconButton(
+                        onClick = { scope.launch { state.scrollToItem(current + 1) } },
+                        enabled = current < pageCount - 1,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next page")
+                    }
                 }
             }
         }
@@ -484,42 +557,107 @@ fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
             }
         } else if (failed) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "Couldn't open this book.\nCheck your connection and try again.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(16.dp),
+                ) {
+                    Text(
+                        if (book.remote) "Couldn't open this book. Check your connection."
+                        else "Couldn't open this book.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        fontSize = 13.sp,
+                    )
+                    TextButton(onClick = {
+                        loading = true
+                        loadAttempt++
+                    }) { Text("Retry") }
+                }
             }
         } else {
-            LazyColumn(
-                state = state,
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items((0 until pageCount).toList(), key = { it }) { index ->
-                    PageCanvas(
-                        index = index,
-                        ratio = pageRatio[index] ?: 0.77f,
-                        bitmap = bitmaps[index],
-                        colorFilter = pdfFilter(filter),
-                        onTap = { zoomPage = index },
-                        render = {
-                            val r = renderer
-                            if (r != null && index < r.pageCount) {
-                                r.openPage(index).use { p ->
-                                    val w = 1000
-                                    val h = (w * p.height.toFloat() / p.width).toInt()
-                                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                    bmp.eraseColor(android.graphics.Color.WHITE)
-                                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    bitmaps[index] = bmp
-                                }
-                            }
-                        },
-                    )
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val lastRatio = pageRatios.lastOrNull() ?: 0.77f
+                val lastPageHeight = (maxWidth - 20.dp).coerceAtLeast(1.dp) / lastRatio
+                val bottomPadding = (maxHeight - lastPageHeight).coerceAtLeast(10.dp)
+                LazyColumn(
+                    state = state,
+                    contentPadding = PaddingValues(
+                        start = 10.dp, top = 10.dp, end = 10.dp, bottom = bottomPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(pageCount, key = { it }) { index ->
+                        PageCanvas(
+                            index = index,
+                            ratio = pageRatios.getOrElse(index) { 0.77f },
+                            document = document,
+                            colorFilter = pdfFilter(filter),
+                            onTap = { bitmap -> zoomPage = index to bitmap },
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+/** PdfRenderer only permits one open page. A byte-bounded cache avoids keeping
+ * every page decoded for an entire reading session. Visible composables and
+ * the zoom dialog keep their own references; eviction must not recycle them. */
+private class PdfBookDocument(file: File) {
+    private val renderer = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        .let { descriptor ->
+            try {
+                PdfRenderer(descriptor)
+            } catch (e: Exception) {
+                descriptor.close()
+                throw e
+            }
+        }
+    private val lock = Any()
+    private var closed = false
+    val pageCount = renderer.pageCount
+    private val cache = object : LruCache<Int, Bitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
+    }
+
+    fun pageRatios(): List<Float> = synchronized(lock) {
+        if (closed) return@synchronized emptyList()
+        (0 until pageCount).map { index ->
+            try {
+                renderer.openPage(index).use { p ->
+                    if (p.width > 0 && p.height > 0) p.width.toFloat() / p.height else 0.77f
+                }
+            } catch (_: Exception) {
+                0.77f
+            }
+        }
+    }
+
+    fun bitmap(index: Int): Bitmap? = synchronized(lock) {
+        if (closed) return@synchronized null
+        cache.get(index)?.let { return@synchronized it }
+        try {
+            renderer.openPage(index).use { page ->
+                val scale = 1400f / maxOf(page.width, page.height)
+                val width = (page.width * scale).toInt().coerceAtLeast(1)
+                val height = (page.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                    it.eraseColor(android.graphics.Color.WHITE)
+                    page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    cache.put(index, it)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun close() = synchronized(lock) {
+        closed = true
+        cache.evictAll()
+        runCatching { renderer.close() }
+        Unit
     }
 }
 
@@ -527,13 +665,17 @@ fun PdfBookScreen(book: Book, prefs: LibraryPrefs) {
 private fun PageCanvas(
     index: Int,
     ratio: Float,
-    bitmap: Bitmap?,
+    document: PdfBookDocument?,
     colorFilter: ColorFilter?,
-    onTap: () -> Unit,
-    render: suspend () -> Unit,
+    onTap: (Bitmap) -> Unit,
 ) {
-    LaunchedEffect(index, bitmap == null) {
-        if (bitmap == null) withContext(Dispatchers.IO) { render() }
+    var bitmap by remember(document, index) { mutableStateOf<Bitmap?>(null) }
+    var renderFailed by remember(document, index) { mutableStateOf(false) }
+    LaunchedEffect(document, index) {
+        if (document != null) {
+            bitmap = withContext(Dispatchers.IO) { document.bitmap(index) }
+            renderFailed = bitmap == null
+        }
     }
     Box(
         Modifier
@@ -541,7 +683,7 @@ private fun PageCanvas(
             .aspectRatio(ratio)
             .clip(RoundedCornerShape(6.dp))
             .background(Color.White)
-            .clickable { onTap() },
+            .clickable(enabled = bitmap != null) { bitmap?.let(onTap) },
     ) {
         val bmp = bitmap
         if (bmp != null) {
@@ -553,7 +695,7 @@ private fun PageCanvas(
             )
         } else {
             Text(
-                "Page ${index + 1}",
+                if (renderFailed) "Couldn’t render page ${index + 1}" else "Page ${index + 1}",
                 color = Color(0xFF9C8E7A),
                 fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.Center),
@@ -579,6 +721,7 @@ private fun ZoomPageDialog(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .padding(top = 54.dp, bottom = 70.dp)
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             scale = (scale * zoom).coerceIn(1f, 6f)
@@ -591,9 +734,9 @@ private fun ZoomPageDialog(
                     bitmap.asImageBitmap(),
                     contentDescription = "Page $page of $total",
                     colorFilter = colorFilter,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                        .fillMaxSize()
                         .graphicsLayer(
                             scaleX = scale,
                             scaleY = scale,
@@ -602,14 +745,26 @@ private fun ZoomPageDialog(
                         ),
                 )
             }
-            Text(
-                "Page $page of $total · pinch to zoom, drag to pan",
-                color = Color(0xFFB3A491),
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 28.dp),
-            )
+            Surface(
+                color = Color(0xDD141110),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Page $page of $total",
+                        color = Color(0xFFF2E7D3),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 16.dp),
+                    )
+                    TextButton(onClick = {
+                        scale = 1f
+                        offset = Offset.Zero
+                    }) {
+                        Text("Fit page", color = Color(0xFFF2E7D3))
+                    }
+                }
+            }
             Surface(
                 color = Color(0xCC141110),
                 shape = CircleShape,
@@ -634,37 +789,47 @@ private fun PageJumpDialog(
     onGo: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var target by remember { mutableFloatStateOf(current.toFloat()) }
+    var input by remember { mutableStateOf(current.toString()) }
+    val target = input.toIntOrNull()?.takeIf { it in 1..pageCount }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = { onGo(target.toInt()) }) { Text("Go to page") }
+            TextButton(
+                onClick = { target?.let(onGo) },
+                enabled = target != null,
+            ) { Text("Go to page") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        title = { Text("Jump to a page", fontFamily = Lora, fontWeight = FontWeight.Bold) },
+        title = { Text("Jump to a page", fontFamily = Inter, fontWeight = FontWeight.Bold) },
         text = {
             Column {
-                Text(
-                    "Page ${target.toInt()} of $pageCount",
-                    fontFamily = Ui,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { entered ->
+                        input = entered.filter { it in '0'..'9' }.take(9)
+                    },
+                    label = { Text("Page number (1–$pageCount)") },
+                    isError = input.isNotEmpty() && target == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(10.dp))
-                Slider(
-                    value = target,
-                    onValueChange = { target = it },
-                    valueRange = 1f..pageCount.toFloat(),
-                    steps = (pageCount - 2).coerceAtLeast(0),
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    listOf(1, pageCount / 4, pageCount / 2, pageCount * 3 / 4, pageCount)
-                        .distinct()
-                        .forEach { quick ->
-                            QuickPageChip("p$quick", selectedQuick = target.toInt() == quick) { target = quick.toFloat() }
-                        }
+                if (pageCount > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Slider(
+                        value = (target ?: current).coerceIn(1, pageCount).toFloat(),
+                        onValueChange = { input = it.toInt().toString() },
+                        valueRange = 1f..pageCount.toFloat(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        listOf(1, (pageCount + 1) / 2, pageCount)
+                            .distinct()
+                            .forEach { quick ->
+                                QuickPageChip("Page $quick", selectedQuick = target == quick) {
+                                    input = quick.toString()
+                                }
+                            }
+                    }
                 }
             }
         },
@@ -710,7 +875,7 @@ private fun BookmarksDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         title = {
             Column {
-                Text("Bookmarks", fontFamily = Lora, fontWeight = FontWeight.Bold)
+                Text("Bookmarks", fontFamily = Inter, fontWeight = FontWeight.Bold)
                 Text(
                     "Page $currentPage",
                     fontFamily = Ui,

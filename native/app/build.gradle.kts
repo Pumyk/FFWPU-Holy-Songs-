@@ -15,11 +15,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.hphc.library.android"
+        applicationId = "com.hphc.library.android.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 9
-        versionName = "3.5.3"
+        versionCode = 19
+        versionName = "3.5.13"
     }
 
     signingConfigs {
@@ -47,6 +47,13 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+        }
+        // Private side-by-side review build; never replaces an existing install.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".review2"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
     compileOptions {
@@ -76,6 +83,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

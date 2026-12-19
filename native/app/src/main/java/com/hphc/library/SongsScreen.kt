@@ -1,5 +1,16 @@
 package com.hphc.library
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material3.Button
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -47,6 +58,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +72,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -127,16 +143,14 @@ fun SongsScreen(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(
                 "Holy Songs",
-                fontFamily = Lora,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
             )
             Text(
                 when {
                     setIds != null -> "${filtered.size} in $setName"
                     filter == FAVORITES -> "${favorites.size} saved"
-                    else -> "$hymnCount hymns · offline"
+                    else -> "$hymnCount hymns"
                 },
                 fontFamily = Ui,
                 color = MaterialTheme.colorScheme.primary,
@@ -152,7 +166,8 @@ fun SongsScreen(
                     color = MaterialTheme.colorScheme.primary,
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(48.dp)
+                        .semantics { contentDescription = "Jump to a song number" }
                         .clickable { jumpOpen = true },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -172,7 +187,7 @@ fun SongsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterPill("All $hymnCount", selected = filter == ALL) { filter = ALL }
-                FilterPill("Favorites ${favorites.size}", selected = filter == FAVORITES) {
+                FilterPill("Favourites ${favorites.size}", selected = filter == FAVORITES) {
                     filter = FAVORITES
                 }
                 playlists.forEach { (name, ids) ->
@@ -253,10 +268,20 @@ fun SongsScreen(
                 modifier = Modifier.padding(20.dp),
             )
         }
-        val numbered = filtered.filter { it.number != null }
-        val extras = filtered.filter { it.number == null }
-        val showAnthemLabel = extras.isNotEmpty() && filter == ALL && query.isBlank()
+        val anthem = filtered.firstOrNull { it.id == ANTHEM_ID }
+        val numbered = filtered.filter { it.number != null && it.id != ANTHEM_ID }
+        val extras = filtered.filter { it.number == null && it.id != ANTHEM_ID }
         LazyColumn(contentPadding = PaddingValues(bottom = 30.dp)) {
+            if (anthem != null) item(key = anthem.id) {
+                Text("ANTHEM", modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 3.dp),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                SongRow(
+                    song = anthem, starred = favorites.contains(anthem.id), current = anthem.id == selectedId,
+                    setName = setName, onRemoveFromSet = onRemoveFromSet,
+                    onToggleFavorite = onToggleFavorite, onOpen = onOpen,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
             items(numbered, key = { it.id }) { song ->
                 SongRow(
                     song = song,
@@ -267,19 +292,6 @@ fun SongsScreen(
                     onToggleFavorite = onToggleFavorite,
                     onOpen = onOpen,
                 )
-            }
-            if (showAnthemLabel) {
-                item {
-                    Text(
-                        "ANTHEM",
-                        fontFamily = Ui,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
-                    )
-                }
             }
             items(extras, key = { it.id }) { song ->
                 SongRow(
@@ -310,11 +322,13 @@ private fun SongRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable { onOpen(song) }
+            .padding(horizontal = 14.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(13.dp))
             .background(
-                if (current) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.background,
+                if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
             )
-            .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            .clickable { onOpen(song) }
+            .padding(start = 14.dp, end = 7.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (song.number != null) {
@@ -336,7 +350,7 @@ private fun SongRow(
         Column(Modifier.weight(1f)) {
             Text(
                 song.title,
-                fontFamily = Lora,
+                fontFamily = Inter,
                 fontSize = 17.5.sp,
                 lineHeight = 22.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -392,151 +406,75 @@ private const val SET_PREFIX = "set:"
 
 @Composable
 private fun NumberPadDialog(songs: List<Song>, onDismiss: () -> Unit, onOpen: (Song) -> Unit) {
-    var input by remember { mutableStateOf("") }
-    val numbered = remember(songs) { songs.filter { it.number != null } }
-    val candidates = remember(input, numbered) {
-        if (input.isBlank()) emptyList()
-        else numbered.filter { it.number!!.startsWith(input, true) }.take(8)
-    }
-    val exact = remember(input, numbered) {
-        numbered.firstOrNull { it.number.equals(input, true) }
-    }
-
-    fun press(key: String) {
-        input = when (key) {
-            "⌫" -> input.dropLast(1)
-            "C" -> ""
-            else -> (input + key).take(3)
-        }
-    }
+    var input by rememberSaveable { mutableStateOf("") }
+    val query = hymnNumberKey(input)
+    val matches = remember(songs, query) { findNumberedSongs(songs, query) }
+    val variants = remember(songs, query) { hymnSuffixes(songs, query) }
+    val selection = matches.singleOrNull { hymnNumberKey(it.number.orEmpty()) == query }
+        ?: matches.singleOrNull()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        title = {
-            Column {
-                Text("Jump to a song", fontFamily = Lora, fontWeight = FontWeight.Bold)
-                Text(
-                    if (input.isBlank()) "Type a hymn number" else "#$input",
-                    fontFamily = Ui,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+        title = { Text("Hymn number", style = MaterialTheme.typography.titleLarge) },
+        confirmButton = {
+            Button(enabled = selection != null, onClick = { selection?.let(onOpen) }) { Text("Open") }
         },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         text = {
-            Column {
-                if (exact != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(exact) },
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "#${exact.number}",
-                                fontFamily = Ui,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                exact.title,
-                                fontFamily = Lora,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { edited -> input = edited.filter { it.isLetterOrDigit() }.take(12) },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text("Number") },
+                    placeholder = { Text("40") },
+                    trailingIcon = {
+                        if (input.isNotEmpty()) IconButton(onClick = { input = "" }) {
+                            Icon(Icons.Default.Close, "Clear number")
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (exact == null && candidates.isNotEmpty()) {
-                    candidates.forEach { song ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpen(song) }
-                                .padding(vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "#${song.number}",
-                                fontFamily = Ui,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.width(48.dp),
-                            )
-                            Text(
-                                song.title,
-                                fontFamily = Lora,
-                                fontSize = 14.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-                val keys = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("a", "0", "b"),
-                    listOf("⌫", "C"),
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { selection?.let(onOpen) }),
                 )
-                keys.forEach { rowKeys ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        rowKeys.forEach { key ->
+                if (variants.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        variants.forEach { variant ->
+                            TextButton(onClick = { input = variant }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                                Text(variant, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                when {
+                    query.isEmpty() -> Unit
+                    matches.isEmpty() -> Text("No hymn matches #$query.", style = MaterialTheme.typography.bodyMedium)
+                    else -> LazyColumn(Modifier.heightIn(max = 168.dp)) {
+                        items(matches, key = { it.id }) { song ->
+                            val exact = hymnNumberKey(song.number.orEmpty()) == query
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                onClick = { onOpen(song) },
+                                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 50.dp),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { press(key) },
+                                color = if (exact) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                             ) {
-                                Box(
-                                    Modifier.padding(vertical = 13.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        key,
-                                        fontFamily = Ui,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("#" + song.number, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                    Text(song.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
                 }
             }
         },
     )
 }
-
-/* ------------------------------------------------------------------ *
- * Song page
- * ------------------------------------------------------------------ */
 
 /** Song page: lyrics, zoom, favorites, reading aids and prev/next navigation. */
 @Composable
@@ -548,8 +486,6 @@ fun SongDetailScreen(
     onToggleFavorite: () -> Unit,
     zoom: Float,
     onZoom: (Float) -> Unit,
-    hideChorus: Boolean,
-    onToggleChorus: () -> Unit,
     keepAwake: Boolean,
     onToggleKeepAwake: () -> Unit,
     autoSpeed: Int,
@@ -562,14 +498,14 @@ fun SongDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
-    val blocks = remember(song.id) { lyricBlocks(song.lyrics) }
-    val visible = remember(blocks, hideChorus) {
-        if (hideChorus) blocks.filter { !it.chorus } else blocks
-    }
+    val blocks = remember(song.lyrics) { lyricBlocks(song.lyrics) }
     val lyricSize = 18f * zoom
     val lyricLine = lyricSize * 1.7f
     val listState = rememberLazyListState()
     var setDialog by remember { mutableStateOf(false) }
+    var presenting by rememberSaveable(song.id) { mutableStateOf(false) }
+
+    if (presenting) SongPresentation(song.title, blocks) { presenting = false }
 
     KeepScreenOn(keepAwake)
     LaunchedEffect(autoSpeed) {
@@ -632,28 +568,21 @@ fun SongDetailScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
         ) {
             item {
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (song.number != null) {
-                        Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(50)) {
-                            Text(
-                                song.number,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(9.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                ) {
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+                        Text(
+                            song.number?.let { "HOLY SONG · $it" } ?: "ANTHEM & SPECIAL SONGS",
+                            style = MaterialTheme.typography.labelMedium,
+                            letterSpacing = 1.3.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(song.title, style = MaterialTheme.typography.headlineMedium)
                     }
-                    Text(
-                        song.title,
-                        fontFamily = Lora,
-                        fontSize = 27.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 33.sp,
-                        letterSpacing = (-0.4).sp,
-                    )
                 }
                 if (song.artist != null) {
                     Text(
@@ -666,6 +595,12 @@ fun SongDetailScreen(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
+                if (blocks.isNotEmpty()) {
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { presenting = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Present") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ZoomButton("A−") {
                         if (zoom > LibraryPrefs.MIN_ZOOM + 0.001f) {
@@ -721,11 +656,11 @@ fun SongDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     AidChip(
-                        if (keepAwake) "Screen stays on" else "Keep screen on",
+                        "Keep awake",
                         keepAwake,
                     ) { onToggleKeepAwake() }
                     AidChip(
-                        if (autoSpeed == 0) "Auto-scroll off" else "Auto ×$autoSpeed",
+                        if (autoSpeed == 0) "Auto-scroll" else "Scroll ×$autoSpeed",
                         autoSpeed > 0,
                     ) { onAutoSpeed(if (autoSpeed == 0) 4 else 0) }
                     if (autoSpeed > 0) {
@@ -736,15 +671,11 @@ fun SongDetailScreen(
                             onAutoSpeed((autoSpeed + 1).coerceAtMost(LibraryPrefs.MAX_SCROLL))
                         }
                     }
-                    AidChip(
-                        if (hideChorus) "Chorus hidden" else "Chorus shown",
-                        hideChorus,
-                    ) { onToggleChorus() }
                     AidChip("Add to set", false) { setDialog = true }
                 }
                 Spacer(Modifier.height(14.dp))
             }
-            items(visible) { block ->
+            items(blocks) { block ->
                 if (block.chorus) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -770,12 +701,7 @@ fun SongDetailScreen(
                                     letterSpacing = 1.6.sp,
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    block.text,
-                                    fontFamily = Lora,
-                                    fontSize = lyricSize.sp,
-                                    lineHeight = lyricLine.sp,
-                                )
+                                SongLyricText(block.text, lyricSize, lyricLine)
                             }
                         }
                     }
@@ -806,27 +732,10 @@ fun SongDetailScreen(
                                 )
                             }
                             Spacer(Modifier.width(11.dp))
-                            Text(
-                                block.text,
-                                fontFamily = Lora,
-                                fontSize = lyricSize.sp,
-                                lineHeight = lyricLine.sp,
-                                modifier = Modifier.weight(1f),
-                            )
+                            SongLyricText(block.text, lyricSize, lyricLine, Modifier.weight(1f))
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                }
-            }
-            if (hideChorus && blocks.any { it.chorus }) {
-                item {
-                    Text(
-                        "Chorus hidden · tap Chorus shown above to bring it back",
-                        fontFamily = Ui,
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
             }
         }
@@ -912,7 +821,7 @@ private fun AddToSetDialog(
         title = {
             Text(
                 "Add \"${song.title}\" to a set",
-                fontFamily = Lora,
+                fontFamily = Inter,
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
             )
@@ -1038,41 +947,20 @@ fun ZoomButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun SearchField(value: String, onChange: (String) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(50)) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Default.Search, null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(17.dp),
-            )
-            Spacer(Modifier.width(9.dp))
-            Box(Modifier.weight(1f)) {
-                if (value.isEmpty()) {
-                    Text(
-                        "Search title, number, or lyrics",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                    )
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onChange,
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            AnimatedVisibility(value.isNotEmpty()) {
-                IconButton(onClick = { onChange("") }, modifier = Modifier.size(22.dp)) {
-                    Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(15.dp))
-                }
-            }
-        }
-    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Search songs") },
+        placeholder = { Text("Title, number or lyrics") },
+        textStyle = MaterialTheme.typography.bodyLarge,
+        shape = RoundedCornerShape(14.dp),
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        trailingIcon = if (value.isNotEmpty()) {
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Default.Close, "Clear song search") } }
+        } else null,
+    )
 }
 
 @Composable
@@ -1093,20 +981,17 @@ fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-data class LyricBlock(val number: Int?, val text: String, val chorus: Boolean)
 
-fun lyricBlocks(lyrics: String): List<LyricBlock> {
-    val cleaned = lyrics.replace(Regex("(?i)chorus:\\s*"), "[CHORUS]\n")
-    var verse = 0
-    return cleaned.split(Regex("\n\\s*\n"))
-        .filter { it.isNotBlank() }
-        .map { raw ->
-            val isChorus = raw.contains("[CHORUS]")
-            val number = if (isChorus) null else ++verse
-            LyricBlock(
-                number = number,
-                text = raw.replace("[CHORUS]", "").trim(),
-                chorus = isChorus,
-            )
-        }
+
+@Composable
+private fun SongLyricText(text: String, size: Float, line: Float, modifier: Modifier = Modifier) {
+    val chart = remember(text) { isPlainTextChordChart(text) }
+    Box(modifier) {
+        Text(
+            if (chart) remember(text) { expandChordTabs(text) } else text,
+            modifier = if (chart) Modifier.horizontalScroll(rememberScrollState()) else Modifier,
+            fontFamily = if (chart) androidx.compose.ui.text.font.FontFamily.Monospace else Inter,
+            fontSize = size.sp, lineHeight = line.sp, softWrap = !chart,
+        )
+    }
 }

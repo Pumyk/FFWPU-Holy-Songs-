@@ -1,20 +1,22 @@
 package com.hphc.library
 
 import android.os.Bundle
+import android.os.Build
+import android.animation.ValueAnimator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
+import androidx.core.view.WindowCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,34 +32,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Newspaper
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,12 +64,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,11 +80,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Section(val label: String, val blurb: String, val icon: ImageVector) {
-    Songs("Holy Songs", "Searchable hymn book", Icons.Default.Book),
-    Pledge("Family Pledge", "Eight pledges", Icons.Default.Handshake),
-    Books("Books", "Full texts, offline", Icons.Default.MenuBook),
-    News("HJ Global News", "Weekly editions", Icons.Default.Newspaper),
+enum class Section(val label: String, val shortLabel: String, val blurb: String, val icon: ImageVector) {
+    Songs("Holy Songs", "Songs", "Hymns, favourites and sets", Icons.Default.Book),
+    Pledge("Family Pledge", "Pledge", "Read the eight pledges", Icons.Default.Handshake),
+    Books("Books", "Books", "Read and bookmark offline", Icons.Default.MenuBook),
+    News("HJ Global News", "News", "Watch the weekly editions", Icons.Default.Newspaper),
 }
 
 sealed interface Route {
@@ -97,12 +97,36 @@ sealed interface Route {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        splash.setOnExitAnimationListener { provider ->
+            if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+                provider.remove()
+            } else {
+                val mark = provider.iconView
+                mark.scaleX = 0.98f
+                mark.scaleY = 0.98f
+                mark.animate().scaleX(1.07f).scaleY(1.07f).setDuration(200)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction {
+                        mark.animate().scaleX(1f).scaleY(1f).setDuration(145).start()
+                        provider.view.animate().alpha(0f).setDuration(170)
+                            .withEndAction { provider.remove() }.start()
+                    }.start()
+            }
+        }
         val prefs = LibraryPrefs(this)
         setContent {
             var themeMode by remember { mutableStateOf(prefs.themeMode) }
             HphcTheme(themeMode) {
+                val light = MaterialTheme.colorScheme.background.luminance() > .5f
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = light
+                        isAppearanceLightNavigationBars = light
+                    }
+                }
                 App(
                     prefs = prefs,
                     themeMode = themeMode,
@@ -123,49 +147,101 @@ private fun App(
     onThemeMode: (ThemeMode) -> Unit,
 ) {
     val ctx = LocalContext.current
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    val sectionState = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     var route by remember { mutableStateOf<Route>(Route.Home) }
     var favorites by remember { mutableStateOf(prefs.favorites) }
     var lyricZoom by remember { mutableFloatStateOf(prefs.lyricZoom) }
     var keepAwake by remember { mutableStateOf(prefs.keepAwake) }
     var autoSpeed by remember { mutableIntStateOf(prefs.autoScrollSpeed) }
-    var hideChorus by remember { mutableStateOf(prefs.hideChorus) }
-    var pledgeSans by remember { mutableStateOf(prefs.pledgeSans) }
     var recents by remember { mutableStateOf(prefs.recents()) }
     var playlists by remember { mutableStateOf(prefs.playlists()) }
     var watched by remember { mutableStateOf(prefs.watchedNews) }
     var wideSong by remember { mutableStateOf<Song?>(null) }
 
-    val bundled = remember { Data.bundledSongs(ctx) }
-    var remote by remember { mutableStateOf<List<Song>>(emptyList()) }
-    val songs = remember(bundled, remote) { orderedSongs(Data.mergedSongs(bundled, remote)) }
-    val pledge = remember { Data.bundledPledge(ctx) }
-    val bundledNews = remember { Data.bundledNews(ctx) }
-    var news by remember { mutableStateOf(bundledNews.first) }
-    var channel by remember { mutableStateOf(bundledNews.second) }
-    var newsRefreshing by remember { mutableStateOf(true) }
-
-    var remoteBooks by remember { mutableStateOf<List<Book>>(emptyList()) }
-    var shelfRefreshing by remember { mutableStateOf(true) }
-
-    LaunchedEffect(Unit) {
-        val r = withContext(Dispatchers.IO) { Data.remoteSongs() }
-        if (r.isNotEmpty()) remote = r
+    var bundledSongs by remember { mutableStateOf(emptyList<Song>()) }
+    var content by remember { mutableStateOf<ContentUpdates.Snapshot?>(null) }
+    var contentBusy by remember { mutableStateOf(false) }
+    val songs = remember(bundledSongs, content) {
+        orderedSongs(Data.mergedSongs(bundledSongs, content?.songs.orEmpty()))
     }
-    LaunchedEffect(Unit) {
-        val fresh = withContext(Dispatchers.IO) { Data.remoteNews() }
-        if (fresh != null) {
-            news = fresh.first
-            channel = fresh.second
+    fun adoptContent(candidate: ContentUpdates.Snapshot?) {
+        if (candidate != null && candidate.revision >= (content?.revision ?: 0L)) content = candidate
+    }
+    var lastContentCheckMs by remember { mutableStateOf<Long?>(null) }
+    val libraryUpdate by ContentUpdates.updates.collectAsStateWithLifecycle()
+    LaunchedEffect(libraryUpdate) { adoptContent(libraryUpdate) }
+    fun syncLibraryContent() {
+        LibrarySync.schedule(ctx.applicationContext)
+        if (contentBusy) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastContentCheckMs
+        if (last != null && now - last < 15 * 60_000L) return
+        contentBusy = true
+        lastContentCheckMs = now
+        scope.launch {
+            try {
+                adoptContent(withContext(Dispatchers.IO) { ContentUpdates.refresh(ctx.applicationContext).snapshot })
+            } finally {
+                contentBusy = false
+            }
         }
-        newsRefreshing = false
     }
-    LaunchedEffect(Unit) {
-        remoteBooks = withContext(Dispatchers.IO) { Data.remoteBooks() }
-        shelfRefreshing = false
+    var pledge by remember { mutableStateOf<List<PledgeVerse>>(emptyList()) }
+    var bundledNews by remember { mutableStateOf(emptyList<NewsItem>() to "") }
+    var cachedNews by remember { mutableStateOf<NewsSnapshot?>(null) }
+    val updatedNews by NewsRefresh.updates.collectAsStateWithLifecycle()
+    val currentNews = updatedNews ?: cachedNews
+    val news = currentNews?.items ?: bundledNews.first
+    val channel = currentNews?.channel ?: bundledNews.second
+    var newsRefreshing by remember { mutableStateOf(false) }
+
+    fun refreshNews(force: Boolean = false) {
+        if (newsRefreshing) return
+        newsRefreshing = true
+        scope.launch {
+            try {
+                cachedNews = NewsRefresh.refresh(ctx.applicationContext, force = force)
+            } finally {
+                newsRefreshing = false
+            }
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) syncLibraryContent()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val newsVisible = (route as? Route.SectionRoute)?.section == Section.News
+    DisposableEffect(lifecycle, newsVisible) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (newsVisible && event == Lifecycle.Event.ON_RESUME) refreshNews()
+        }
+        if (newsVisible) lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(Unit) {
+        val initial = withContext(Dispatchers.IO) {
+            Data.bundledSongs(ctx) to ContentUpdates.read(ctx.applicationContext)
+        }
+        bundledSongs = initial.first
+        adoptContent(initial.second)
+        syncLibraryContent()
+    }
+    LaunchedEffect(Unit) {
+        val (localPledge, localNews, localCache) = withContext(Dispatchers.IO) {
+            Triple(Data.bundledPledge(ctx), Data.bundledNews(ctx), NewsRefresh.cached(ctx.applicationContext))
+        }
+        pledge = localPledge
+        bundledNews = localNews
+        cachedNews = localCache
+        withContext(Dispatchers.IO) { NewsRefresh.schedule(ctx.applicationContext) }
+    }
     BoxWithConstraints {
         val wide = maxWidth >= 720.dp
 
@@ -185,115 +261,55 @@ private fun App(
             }
         }
 
-        ModalNavigationDrawer(
-            drawerState = drawer,
-            gesturesEnabled = !wide,
-            drawerContent = {
-                ModalDrawerSheet(
-                    modifier = Modifier.fillMaxWidth(0.82f),
-                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                    drawerContainerColor = MaterialTheme.colorScheme.surface,
-                ) {
-                    val versionName = remember {
-                        runCatching {
-                            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-                        }.getOrNull() ?: ""
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxHeight()
-                            .padding(horizontal = 16.dp, vertical = 26.dp),
-                    ) {
-                        // Brand
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painterResource(R.drawable.logo_mark),
-                                contentDescription = null,
-                                modifier = Modifier.size(40.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    "HPHC Library",
-                                    fontFamily = Lora,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.3).sp,
-                                )
-                                Text(
-                                    "Holy Songs · Pledge · Books · News",
-                                    fontFamily = Ui,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.2.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(22.dp))
-
-                        NavRow(
-                            icon = Icons.Default.Home,
-                            label = "Home",
-                            active = route is Route.Home,
-                        ) {
-                            route = Route.Home
-                            scope.launch { drawer.close() }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        Overline("LIBRARY")
-                        Spacer(Modifier.height(6.dp))
-                        Section.entries.forEach { s ->
-                            NavRow(
-                                icon = s.icon,
-                                label = s.label,
-                                active = (route as? Route.SectionRoute)?.section == s,
+        if (settingsOpen) {
+            val version = remember {
+                runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }
+                    .getOrNull().orEmpty()
+            }
+            AlertDialog(
+                onDismissRequest = { settingsOpen = false },
+                title = { Text("Library settings") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                        ThemeMode.entries.forEach { mode ->
+                            Surface(
+                                color = if (mode == themeMode) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                onClick = { onThemeMode(mode) },
                             ) {
-                                route = Route.SectionRoute(s)
-                                scope.launch { drawer.close() }
+                                Text(
+                                    mode.label + if (mode == themeMode) "  ✓" else "",
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
                             }
-                            Spacer(Modifier.height(2.dp))
                         }
-
-                        Spacer(Modifier.height(24.dp))
-                        Overline("APPEARANCE")
-                        Spacer(Modifier.height(8.dp))
-                        ThemeSegments(themeMode, onThemeMode)
-
-                        Spacer(Modifier.weight(1f))
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            if (versionName.isBlank()) "Offline library" else "Offline library · v$versionName",
-                            fontFamily = Ui,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "Songs, pledge and books work without a connection.",
-                            fontFamily = Ui,
-                            fontSize = 9.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
+                        if (version.isNotBlank()) Text("HPHC Library · $version", style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            },
-        ) {
+                },
+                confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Done") } },
+            )
+        }
+        val currentSection = when (val selected = route) {
+            is Route.SectionRoute -> selected.section
+            is Route.SongRoute -> Section.Songs
+            is Route.BookRoute -> Section.Books
+            is Route.VideoRoute -> Section.News
+            else -> null
+        }
+        val isDetail = route is Route.SongRoute || route is Route.BookRoute || route is Route.VideoRoute
+        val openSection: (Section?) -> Unit = { selected ->
+            route = selected?.let { Route.SectionRoute(it) } ?: Route.Home
+        }
             Row(Modifier.fillMaxSize()) {
                 if (wide) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         header = {
                             IconButton(onClick = { route = Route.Home }) {
-                                Text(
-                                    "H",
-                                    fontFamily = Lora,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                LibraryBrandIcon(38.dp, "HPHC Library home")
                             }
                         },
                     ) {
@@ -306,12 +322,12 @@ private fun App(
                         )
                         Section.entries.forEach { s ->
                             NavigationRailItem(
-                                selected = (route as? Route.SectionRoute)?.section == s,
+                                selected = currentSection == s,
                                 onClick = { route = Route.SectionRoute(s) },
                                 icon = { Icon(s.icon, s.label) },
                                 label = {
                                     Text(
-                                        s.label.substringBefore(' '),
+                                        s.shortLabel,
                                         fontSize = 9.sp,
                                         textAlign = TextAlign.Center,
                                     )
@@ -322,6 +338,29 @@ private fun App(
                 }
                 Scaffold(
                     modifier = Modifier.weight(1f),
+                    bottomBar = {
+                        if (!wide && !isDetail) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp,
+                            ) {
+                                NavigationBarItem(
+                                    selected = route is Route.Home,
+                                    onClick = { openSection(null) },
+                                    icon = { Icon(Icons.Default.Home, null) },
+                                    label = { Text("Home", fontSize = 11.sp) },
+                                )
+                                Section.entries.forEach { destination ->
+                                    NavigationBarItem(
+                                        selected = currentSection == destination,
+                                        onClick = { openSection(destination) },
+                                        icon = { Icon(destination.icon, null) },
+                                        label = { Text(destination.shortLabel, fontSize = 11.sp, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
+                    },
                     topBar = {
                         Surface(color = MaterialTheme.colorScheme.background) {
                             Row(
@@ -331,34 +370,33 @@ private fun App(
                                     .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (route is Route.Home && !wide) {
-                                    IconButton(onClick = { scope.launch { drawer.open() } }) {
-                                        Icon(Icons.Default.Menu, "Open menu")
+                                if (isDetail) {
+                                    IconButton(onClick = { openSection(currentSection) }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                                     }
-                                } else if (route !is Route.Home) {
-                                    IconButton(onClick = {
-                                        route = when (val r = route) {
-                                            is Route.SongRoute -> Route.SectionRoute(Section.Songs)
-                                            is Route.BookRoute -> Route.SectionRoute(Section.Books)
-                                            is Route.VideoRoute -> Route.SectionRoute(Section.News)
-                                            else -> Route.Home
-                                        }
-                                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                                 } else {
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    if (route is Route.Home) {
+                                        LibraryBrandIcon(31.dp)
+                                        Spacer(Modifier.width(10.dp))
+                                    }
                                 }
                                 Text(
                                     when (val r = route) {
                                         is Route.Home -> "HPHC Library"
-                                        is Route.SectionRoute -> r.section.label
+                                        is Route.SectionRoute -> "HPHC Library"
                                         is Route.SongRoute -> "Holy Songs"
                                         is Route.BookRoute -> "Books"
                                         is Route.VideoRoute -> "HJ Global News"
                                     },
-                                    fontFamily = Lora,
+                                    fontFamily = Ui,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (!isDetail) IconButton(onClick = { settingsOpen = true }) {
+                                    Icon(Icons.Default.Settings, "Library settings")
+                                }
                             }
                         }
                     },
@@ -369,19 +407,29 @@ private fun App(
                             .padding(padding)
                             .background(MaterialTheme.colorScheme.background),
                     ) {
-                        AnimatedContent(
-                            targetState = route,
-                            transitionSpec = {
-                                (fadeIn(tween(170)) + slideInHorizontally(tween(170)) { it / 14 })
-                                    .togetherWith(fadeOut(tween(90)))
-                            },
-                            label = "route",
-                        ) { r ->
+                        // Do not keep two heavy screens (especially WebView/PDF) alive to animate a route.
+                        val r = route
+                        Box(Modifier.fillMaxSize()) {
                             when (r) {
                                 is Route.Home -> HomeScreen(
-                                    onPick = { route = Route.SectionRoute(it) },
+                                    latest = news.firstOrNull(),
+                                    anthem = songs.firstOrNull { it.id == ANTHEM_ID },
+                                    unity = songs.firstOrNull { it.id == "holy-urie-so-wonun-tongil" }
+                                        ?: songs.firstOrNull { it.number == "40" },
+                                    recent = recents.firstNotNullOfOrNull { id -> songs.firstOrNull { it.id == id } },
+                                    onPick = { openSection(it) },
+                                    onPlayNews = {
+                                        prefs.markWatched(it.id)
+                                        watched = prefs.watchedNews
+                                        route = Route.VideoRoute(it)
+                                    },
+                                    onResumeSong = { song ->
+                                        if (wide) openSection(Section.Songs)
+                                        choose(song)
+                                    },
                                 )
-                                is Route.SectionRoute -> when (r.section) {
+                                is Route.SectionRoute -> sectionState.SaveableStateProvider(r.section.name) {
+                                    when (r.section) {
                                     Section.Songs -> {
                                         val list: @Composable (Modifier) -> Unit = { m ->
                                             SongsScreen(
@@ -403,7 +451,7 @@ private fun App(
                                             Row(Modifier.fillMaxSize()) {
                                                 list(Modifier.weight(0.44f))
                                                 Box(Modifier.weight(0.56f)) {
-                                                    val song = wideSong
+                                                    val song = wideSong?.let { opened -> songs.find { it.id == opened.id } ?: opened }
                                                     if (song == null) {
                                                         Box(
                                                             Modifier
@@ -413,7 +461,7 @@ private fun App(
                                                         ) {
                                                             Text(
                                                                 "Pick a hymn to read it here.",
-                                                                fontFamily = Lora,
+                                                                fontFamily = Inter,
                                                                 fontSize = 15.sp,
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 textAlign = TextAlign.Center,
@@ -432,11 +480,7 @@ private fun App(
                                                                 lyricZoom = it
                                                                 prefs.lyricZoom = it
                                                             },
-                                                            hideChorus = hideChorus,
-                                                            onToggleChorus = {
-                                                                hideChorus = !hideChorus
-                                                                prefs.hideChorus = hideChorus
-                                                            },
+
                                                             keepAwake = keepAwake,
                                                             onToggleKeepAwake = {
                                                                 keepAwake = !keepAwake
@@ -473,11 +517,7 @@ private fun App(
                                             lyricZoom = it
                                             prefs.lyricZoom = it
                                         },
-                                        sans = pledgeSans,
-                                        onSans = {
-                                            pledgeSans = it
-                                            prefs.pledgeSans = it
-                                        },
+
                                         keepAwake = keepAwake,
                                         onToggleKeepAwake = {
                                             keepAwake = !keepAwake
@@ -490,8 +530,8 @@ private fun App(
                                         },
                                     )
                                     Section.Books -> BooksScreen(
-                                        remoteBooks = remoteBooks,
-                                        refreshing = shelfRefreshing,
+                                        remoteBooks = content?.books.orEmpty(),
+                                        refreshing = contentBusy && content == null,
                                         prefs = prefs,
                                         onOpen = { route = Route.BookRoute(it) },
                                     )
@@ -500,26 +540,18 @@ private fun App(
                                         channel = channel,
                                         refreshing = newsRefreshing,
                                         watched = watched,
-                                        onRefresh = {
-                                            scope.launch {
-                                                newsRefreshing = true
-                                                val fresh = withContext(Dispatchers.IO) { Data.remoteNews() }
-                                                if (fresh != null) {
-                                                    news = fresh.first
-                                                    channel = fresh.second
-                                                }
-                                                newsRefreshing = false
-                                            }
-                                        },
+                                        onRefresh = { refreshNews(force = true) },
+                                        refreshFailed = currentNews?.refreshFailed == true,
                                         onPlay = {
                                             prefs.markWatched(it.id)
                                             watched = prefs.watchedNews
                                             route = Route.VideoRoute(it)
                                         },
                                     )
+                                    }
                                 }
                                 is Route.SongRoute -> SongPage(
-                                    song = r.song,
+                                    song = songs.find { it.id == r.song.id } ?: r.song,
                                     songs = songs,
                                     isFavorite = favorites.contains(r.song.id),
                                     onToggleFavorite = {
@@ -530,11 +562,7 @@ private fun App(
                                         lyricZoom = it
                                         prefs.lyricZoom = it
                                     },
-                                    hideChorus = hideChorus,
-                                    onToggleChorus = {
-                                        hideChorus = !hideChorus
-                                        prefs.hideChorus = hideChorus
-                                    },
+
                                     keepAwake = keepAwake,
                                     onToggleKeepAwake = {
                                         keepAwake = !keepAwake
@@ -568,7 +596,6 @@ private fun App(
                     }
                 }
             }
-        }
     }
 }
 
@@ -585,8 +612,6 @@ private fun SongPage(
     onToggleFavorite: () -> Unit,
     zoom: Float,
     onZoom: (Float) -> Unit,
-    hideChorus: Boolean,
-    onToggleChorus: () -> Unit,
     keepAwake: Boolean,
     onToggleKeepAwake: () -> Unit,
     autoSpeed: Int,
@@ -607,8 +632,6 @@ private fun SongPage(
         onToggleFavorite = onToggleFavorite,
         zoom = zoom,
         onZoom = onZoom,
-        hideChorus = hideChorus,
-        onToggleChorus = onToggleChorus,
         keepAwake = keepAwake,
         onToggleKeepAwake = onToggleKeepAwake,
         autoSpeed = autoSpeed,
@@ -625,200 +648,3 @@ private fun SongPage(
     )
 }
 
-@Composable
-private fun HomeScreen(onPick: (Section) -> Unit) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(bottom = 22.dp),
-        ) {
-            Image(
-                painterResource(R.drawable.logo_mark),
-                contentDescription = null,
-                modifier = Modifier.size(46.dp),
-            )
-            Spacer(Modifier.width(13.dp))
-            Column {
-                Text(
-                    "Welcome back",
-                    fontFamily = Ui,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    "HPHC Library",
-                    fontFamily = Lora,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 38.sp,
-                    letterSpacing = (-0.6).sp,
-                )
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Section.entries.forEach { s ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPick(s) },
-                ) {
-                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = CircleShape,
-                            modifier = Modifier.size(42.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    s.icon, null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                s.label,
-                                fontFamily = Lora,
-                                fontSize = 17.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.1).sp,
-                            )
-                            Text(
-                                s.blurb,
-                                fontFamily = Ui,
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 1.dp),
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Small uppercase section label inside the drawer. */
-@Composable
-private fun Overline(text: String) {
-    Text(
-        text,
-        fontFamily = Ui,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.6.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 12.dp),
-    )
-}
-
-/** One row of the drawer navigation: icon, label, quiet active state. */
-@Composable
-private fun NavRow(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(
-                if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-                RoundedCornerShape(14.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            icon,
-            null,
-            tint = if (active) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(13.dp))
-        Text(
-            label,
-            fontFamily = Ui,
-            fontSize = 14.5.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.weight(1f),
-        )
-        if (active) {
-            Box(
-                Modifier
-                    .size(5.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-            )
-        }
-    }
-}
-
-private fun themeLabel(mode: ThemeMode): String = when (mode) {
-    ThemeMode.System -> "Auto"
-    ThemeMode.Light -> "Light"
-    ThemeMode.Dark -> "Dark"
-    ThemeMode.Amoled -> "Black"
-}
-
-/** One quiet segmented control instead of a scattering of theme pills. */
-@Composable
-private fun ThemeSegments(current: ThemeMode, onPick: (ThemeMode) -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(13.dp),
-    ) {
-        Row(
-            Modifier.padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            ThemeMode.entries.forEach { mode ->
-                val selected = current == mode
-                Surface(
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.Transparent
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onPick(mode) },
-                ) {
-                    Text(
-                        themeLabel(mode),
-                        fontFamily = Ui,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 9.dp),
-                    )
-                }
-            }
-        }
-    }
-}

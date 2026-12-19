@@ -63,8 +63,6 @@ fun PledgeScreen(
     verses: List<PledgeVerse>,
     zoom: Float,
     onZoom: (Float) -> Unit,
-    sans: Boolean,
-    onSans: (Boolean) -> Unit,
     keepAwake: Boolean,
     onToggleKeepAwake: () -> Unit,
     autoSpeed: Int,
@@ -72,10 +70,51 @@ fun PledgeScreen(
     modifier: Modifier = Modifier,
 ) {
     var recite by rememberSaveable { mutableStateOf(false) }
-    val face = if (sans) Jakarta else Lora
+    var readingTools by rememberSaveable { mutableStateOf(false) }
+    val face = Inter
     val body = 17f * zoom
     val leading = 29f * zoom
 
+    if (readingTools) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { readingTools = false },
+            title = { Text("Reading tools") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Text size · ${(zoom * 100).toInt()}%")
+                    androidx.compose.material3.Slider(
+                        value = zoom,
+                        onValueChange = { onZoom(clampZoom(it)) },
+                        valueRange = LibraryPrefs.MIN_ZOOM..LibraryPrefs.MAX_ZOOM,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Keep screen on", Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = keepAwake, onCheckedChange = { onToggleKeepAwake() })
+                    }
+                    if (!recite) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto-scroll", Modifier.weight(1f))
+                            androidx.compose.material3.Switch(
+                                checked = autoSpeed > 0,
+                                onCheckedChange = { onAutoSpeed(if (it) 4 else 0) },
+                            )
+                        }
+                        if (autoSpeed > 0) {
+                            Text("Scroll speed")
+                            androidx.compose.material3.Slider(
+                                value = autoSpeed.toFloat(),
+                                onValueChange = { onAutoSpeed(it.toInt().coerceAtLeast(1)) },
+                                valueRange = 1f..LibraryPrefs.MAX_SCROLL.toFloat(),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { readingTools = false }) { Text("Done") }
+            },
+        )
+    }
     KeepScreenOn(keepAwake)
 
     Box(
@@ -89,56 +128,27 @@ fun PledgeScreen(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(
                 "Family Pledge",
-                fontFamily = Lora,
+                fontFamily = Inter,
                 fontSize = 32.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.5).sp,
             )
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ZoomButton("A−") {
-                    if (zoom > LibraryPrefs.MIN_ZOOM + 0.001f) {
-                        onZoom(clampZoom(zoom - LibraryPrefs.STEP_ZOOM))
-                    }
-                }
-                Text(
-                    "${(zoom * 100).toInt()}%",
-                    fontFamily = Ui,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                )
-                ZoomButton("A+") {
-                    if (zoom < LibraryPrefs.MAX_ZOOM - 0.001f) {
-                        onZoom(clampZoom(zoom + LibraryPrefs.STEP_ZOOM))
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                FilterPill("Read", selected = !recite) { recite = false }
-                Spacer(Modifier.width(6.dp))
-                FilterPill("Recite", selected = recite) { recite = true }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                AidChip(if (sans) "Sans-serif" else "Serif", sans) { onSans(!sans) }
-                AidChip(
-                    if (keepAwake) "Screen stays on" else "Keep screen on",
-                    keepAwake,
-                ) { onToggleKeepAwake() }
-                AidChip(
-                    if (autoSpeed == 0) "Auto-scroll off" else "Auto ×$autoSpeed",
-                    autoSpeed > 0,
-                ) { onAutoSpeed(if (autoSpeed == 0) 4 else 0) }
-                if (autoSpeed > 0) {
-                    AidChip("Slower", false) { onAutoSpeed((autoSpeed - 1).coerceAtLeast(1)) }
-                    AidChip("Faster", false) {
-                        onAutoSpeed((autoSpeed + 1).coerceAtMost(LibraryPrefs.MAX_SCROLL))
+                Row(
+                    Modifier.fillMaxWidth().padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterPill("Read", selected = !recite) { recite = false }
+                    FilterPill("Recite", selected = recite) { recite = true }
+                    Spacer(Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = { readingTools = true }) {
+                        Text("Reading tools")
                     }
                 }
             }
@@ -232,6 +242,28 @@ private fun RecitePager(
 ) {
     val pager = rememberPagerState(pageCount = { verses.size })
     val scope = rememberCoroutineScope()
+    var jumpOpen by rememberSaveable { mutableStateOf(false) }
+    if (jumpOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { jumpOpen = false },
+            title = { Text("Go to a pledge") },
+            text = {
+                Column {
+                    verses.indices.chunked(4).forEach { indices ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            indices.forEach { index ->
+                                androidx.compose.material3.TextButton(
+                                    onClick = { jumpOpen = false; scope.launch { pager.scrollToPage(index) } },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(verses[index].number) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { jumpOpen = false }) { Text("Cancel") } },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         Box(
@@ -352,16 +384,9 @@ private fun RecitePager(
                 )
             }
         }
-        Text(
-            "Swipe for the next pledge",
-            fontFamily = Ui,
-            fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp)
-                .clickable { },
-        )
+        androidx.compose.material3.TextButton(
+            onClick = { jumpOpen = true },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) { Text("Go to a pledge") }
     }
 }

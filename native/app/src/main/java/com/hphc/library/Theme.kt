@@ -20,147 +20,156 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/* ------------------------------------------------------------------ *
- * Type
- *
- * Lora (serif) carries everything you read: song titles, lyrics, the
- * pledge, book names. Inter (sans) carries the interface: section
- * labels, counts, dates, buttons. Two families, one rhythm.
- * ------------------------------------------------------------------ */
-
-val Lora = FontFamily(Font(R.font.lora))
-
-/** The face the app reads in by default. Serif, everywhere, unless a screen offers otherwise. */
-val Ui = Lora
-
+// One readable sans-serif family; weight distinguishes titles and controls.
 val Inter = FontFamily(
     Font(R.font.inter, FontWeight.Normal),
     Font(R.font.inter_semibold, FontWeight.SemiBold),
 )
+
+val Ui = Inter
 
 /* ------------------------------------------------------------------ *
  * Palette - warm paper / warm charcoal / true black
  * ------------------------------------------------------------------ */
 
 val AmoledBlack = Color(0xFF000000)
-val Cream = Color(0xFFF2E7D3)
-val MutedWarm = Color(0xFF9C8E7A)
-val Amber = Color(0xFFE9B44C)
+val Cream = Color(0xFFF1EFEB)
+val MutedWarm = Color(0xFFA9A7A2)
+val Amber = Color(0xFFE4C17D)
 val Ember = Color(0xFFC96A2B)
 
 /** True-black scheme for AMOLED panels. */
 private val AmoledScheme = darkColorScheme(
     primary = Amber,
-    onPrimary = Color.Black,
-    secondary = Ember,
-    onSecondary = Color.Black,
+    onPrimary = Color(0xFF281C0A),
+    primaryContainer = Color(0xFF43331B),
+    onPrimaryContainer = Color(0xFFFFE5B5),
+    secondary = Color(0xFFDFC192),
+    onSecondary = Color(0xFF2C2011),
+    secondaryContainer = Color(0xFF3D3125),
+    onSecondaryContainer = Color(0xFFFFE4BD),
+    surfaceTint = Amber,
     background = AmoledBlack,
     onBackground = Cream,
-    surface = Color(0xFF0B0908),
+    surface = Color(0xFF111214),
     onSurface = Cream,
-    surfaceVariant = Color(0xFF191512),
+    surfaceVariant = Color(0xFF202124),
     onSurfaceVariant = MutedWarm,
     outline = Color(0xFF4A4038),
-    outlineVariant = Color(0xFF2B2420),
+    outlineVariant = Color(0xFF2A2B2F),
 )
 
 /** Warm charcoal - easier than pure black in daylight. */
 private val DarkScheme = darkColorScheme(
     primary = Amber,
-    onPrimary = Color.Black,
-    secondary = Ember,
-    onSecondary = Color.Black,
-    background = Color(0xFF14110E),
+    onPrimary = Color(0xFF281C0A),
+    primaryContainer = Color(0xFF43331B),
+    onPrimaryContainer = Color(0xFFFFE5B5),
+    secondary = Color(0xFFDFC192),
+    onSecondary = Color(0xFF2C2011),
+    secondaryContainer = Color(0xFF3D3125),
+    onSecondaryContainer = Color(0xFFFFE4BD),
+    surfaceTint = Amber,
+    background = Color(0xFF161719),
     onBackground = Cream,
-    surface = Color(0xFF1B1714),
+    surface = Color(0xFF1D1E21),
     onSurface = Cream,
-    surfaceVariant = Color(0xFF272019),
-    onSurfaceVariant = Color(0xFFB3A491),
+    surfaceVariant = Color(0xFF292A2D),
+    onSurfaceVariant = Color(0xFFBDBAB4),
     outline = Color(0xFF4C4237),
-    outlineVariant = Color(0xFF322A23),
+    outlineVariant = Color(0xFF35363A),
 )
 
 /** Warm paper. */
 private val LightScheme = lightColorScheme(
-    primary = Ember,
-    onPrimary = Cream,
-    secondary = Amber,
-    onSecondary = Color(0xFF1F1A14),
-    background = Color(0xFFFBF6EC),
-    onBackground = Color(0xFF1F1A14),
-    surface = Color(0xFFFFFDF8),
-    onSurface = Color(0xFF1F1A14),
-    surfaceVariant = Color(0xFFF0E7D6),
-    onSurfaceVariant = Color(0xFF6B5F4F),
-    outline = Color(0xFFC9BAA2),
-    outlineVariant = Color(0xFFE3D7C3),
+    primary = Color(0xFF6B4D21),
+    onPrimary = Color(0xFFFFF5E6),
+    primaryContainer = Color(0xFFF1E7D3),
+    onPrimaryContainer = Color(0xFF48270F),
+    secondary = Color(0xFF735636),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFF3E5D1),
+    onSecondaryContainer = Color(0xFF392817),
+    surfaceTint = Color(0xFF6B4D21),
+    background = Color(0xFFF8F7F4),
+    onBackground = Color(0xFF222225),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF222225),
+    surfaceVariant = Color(0xFFECEAE5),
+    onSurfaceVariant = Color(0xFF5D5D60),
+    outline = Color(0xFFA4A29D),
+    outlineVariant = Color(0xFFE2E0DB),
 )
 
 private val AppTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.Bold,
         fontSize = 38.sp,
         lineHeight = 43.sp,
         letterSpacing = (-0.6).sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
         letterSpacing = (-0.5).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
         letterSpacing = (-0.4).sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
         fontSize = 21.sp,
         lineHeight = 27.sp,
         letterSpacing = (-0.2).sp,
     ),
+    displayMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 39.sp),
+    displaySmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp),
+    headlineSmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp),
+    titleSmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
     titleMedium = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
         lineHeight = 23.sp,
         letterSpacing = (-0.1).sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontSize = 15.sp,
         lineHeight = 22.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontSize = 13.sp,
         lineHeight = 19.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = Lora,
-        fontSize = 11.5.sp,
-        lineHeight = 16.sp,
+        fontFamily = Inter,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         letterSpacing = 0.3.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = Lora,
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
         fontSize = 9.5.sp,
         letterSpacing = 1.4.sp,
@@ -206,7 +215,7 @@ fun ThemePill(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             label,
-            fontFamily = Lora,
+            fontFamily = Inter,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,

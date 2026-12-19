@@ -20,14 +20,15 @@ data class Song(
 data class PledgeVerse(val number: String, val text: String)
 
 /**
- * Hymn book order: numbered hymns first (21a, 21b sit together under 21),
- * then anything without a number, such as the anthem.
+ * Pin the anthem, then sort numbered hymns in book order, then other extras.
  */
+const val ANTHEM_ID = "new-cheon-il-guk-anthem"
+
 fun orderedSongs(songs: List<Song>): List<Song> {
     fun rank(song: Song): Int =
         song.number?.takeWhile { it.isDigit() }?.toIntOrNull() ?: Int.MAX_VALUE
     return songs.sortedWith(
-        compareBy<Song> { rank(it) }.thenBy { it.number ?: "~" }.thenBy { it.title }
+        compareBy<Song> { it.id != ANTHEM_ID }.thenBy { rank(it) }.thenBy { it.number ?: "~" }.thenBy { it.title }
     )
 }
 
@@ -40,6 +41,7 @@ data class Book(
     val asset: String? = null,
     val remoteUrl: String? = null,
     val textAsset: String? = null,
+    val pdfSha256: String? = null,
 ) {
     val remote: Boolean get() = remoteUrl != null
 
@@ -52,7 +54,6 @@ data class NewsItem(val title: String, val id: String, val date: String, val vie
 object Data {
     private const val BASE_RAW =
         "https://raw.githubusercontent.com/Pumyk/FFWPU-Holy-Songs-/main/"
-    private const val MANIFEST_URL = BASE_RAW + "content/manifest.json"
     private const val NEWS_URL = BASE_RAW + "public/news.json"
 
     fun readAsset(ctx: Context, path: String): String =
@@ -109,16 +110,6 @@ object Data {
         return local + remote
     }
 
-    fun remoteSongs(): List<Song> {
-        val json = httpGet(MANIFEST_URL) ?: return emptyList()
-        return try {
-            val arr = JSONObject(json).optJSONArray("songs") ?: return emptyList()
-            parseSongs(arr)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
     fun bundledPledge(ctx: Context): List<PledgeVerse> {
         val arr = JSONArray(readAsset(ctx, "pledge.json"))
         return buildList {
@@ -154,63 +145,121 @@ object Data {
         ),
     )
 
-    /** Extra PDF books published in content/manifest.json (downloaded on first open). */
-    fun remoteBooks(): List<Book> {
-        val json = httpGet(MANIFEST_URL) ?: return emptyList()
-        return try {
-            val arr = JSONObject(json).optJSONArray("books") ?: return emptyList()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val title = o.optString("title")
-                    val url = o.optString("url")
-                    if (title.isBlank() || url.isBlank()) continue
-                    add(
-                        Book(
-                            id = o.optString("id", "book-$i"),
-                            title = title,
-                            author = o.optString("author", ""),
-                            note = o.optString("note", "From the cloud"),
-                            remoteUrl = if (url.startsWith("http")) url else BASE_RAW + url.removePrefix("/"),
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            emptyList()
-        }
+    internal const val MAX_PDF_BYTES = 32L * 1024 * 1024
+    private val pdfLocks = Array(32) { Any() }
+
+    internal fun cachedRemotePdf(ctx: Context, book: Book): File? {
+        val file = remotePdfTarget(ctx, book) ?: return null
+        return file.takeIf { it.isFile && runCatching { looksLikeCompletePdf(it) }.getOrDefault(false) }
     }
 
-    /** Local PDF file for a book: copies bundled assets, downloads remote ones once. */
-    fun pdfFile(ctx: Context, book: Book): File? {
-        val dir = File(ctx.filesDir, "books").apply { mkdirs() }
-        return if (book.remoteUrl != null) {
-            val out = File(dir, book.id + ".pdf")
-            if (out.exists() && out.length() > 0) out
-            else try {
-                val conn = URL(book.remoteUrl).openConnection() as HttpURLConnection
-                conn.connectTimeout = 10000
-                conn.readTimeout = 60000
-                conn.setRequestProperty("User-Agent", "HPHCLibrary")
-                try {
-                    if (conn.responseCode != 200) return null
-                    conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
-                    out
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (e: Exception) {
-                null
-            }
-        } else {
+    private fun remotePdfTarget(ctx: Context, book: Book): File? {
+        val remote = book.remoteUrl ?: return null
+        val version = java.security.MessageDigest.getInstance("SHA-256").digest(
+            (if (book.pdfSha256 == null) remote else remote + "#" + book.pdfSha256).toByteArray(Charsets.UTF_8),
+        ).take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
+        return File(File(ctx.filesDir, "books"), android.net.Uri.encode(book.id) + "-" + version + ".pdf")
+    }
+
+    /** One on-disk PDF shared by the reader and unmetered background sync. */
+    fun pdfFile(
+        ctx: Context,
+        book: Book,
+        network: android.net.Network? = null,
+        stillAllowed: (() -> Boolean)? = null,
+    ): File? {
+        val remote = book.remoteUrl
+        if (remote == null) {
             val asset = book.asset ?: return null
             val out = File(ctx.cacheDir, asset.replace('/', '_'))
             if (!out.exists() || out.length() == 0L) {
                 ctx.assets.open(asset).use { input -> out.outputStream().use { input.copyTo(it) } }
             }
-            out
+            return out
+        }
+        val out = remotePdfTarget(ctx, book) ?: return null
+        val lock = pdfLocks[(out.name.hashCode() and Int.MAX_VALUE) % pdfLocks.size]
+        return synchronized(lock) {
+            cachedRemotePdf(ctx, book) ?: downloadPdf(out, remote, network, stillAllowed, book.pdfSha256)
         }
     }
+
+    private fun downloadPdf(
+        out: File,
+        remote: String,
+        network: android.net.Network?,
+        stillAllowed: (() -> Boolean)?,
+        expectedHash: String?,
+    ): File? {
+        return try {
+        if (stillAllowed?.invoke() == false) return null
+        val dir = out.parentFile ?: return null
+        dir.mkdirs()
+        val url = URL(remote)
+        val conn = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 10000
+        conn.readTimeout = if (stillAllowed == null) 60000 else 12000
+        conn.setRequestProperty("User-Agent", "HPHCLibrary")
+        try {
+            if (conn.responseCode != 200 || conn.contentLengthLong > MAX_PDF_BYTES) return null
+            val part = File.createTempFile("download-", ".part", dir)
+            try {
+                val digest = expectedHash?.let { java.security.MessageDigest.getInstance("SHA-256") }
+                val size = conn.inputStream.use { input ->
+                    part.outputStream().use { output ->
+                        var used = 0L
+                        var nextCheck = 0L
+                        val buffer = ByteArray(32 * 1024)
+                        while (true) {
+                            if (used >= nextCheck) {
+                                if (stillAllowed?.invoke() == false) return null
+                                nextCheck = used + 512 * 1024
+                            }
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            used += count
+                            if (used > MAX_PDF_BYTES) return null
+                            digest?.update(buffer, 0, count)
+                            output.write(buffer, 0, count)
+                        }
+                        used
+                    }
+                }
+                if (stillAllowed?.invoke() == false) return null
+                val expected = conn.contentLengthLong
+                if (expected >= 0 && expected != size) return null
+                if (!looksLikeCompletePdf(part)) return null
+                if (expectedHash != null) {
+                    val actual = digest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 255) }
+                    if (actual != expectedHash) return null
+                }
+                if (part.renameTo(out)) out else null
+            } finally {
+                part.delete()
+            }
+        } finally {
+            conn.disconnect()
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    }
+
+    internal fun looksLikeCompletePdf(file: File): Boolean =
+        java.io.RandomAccessFile(file, "r").use { reader ->
+            val length = reader.length()
+            if (length < 10) return@use false
+            val head = ByteArray(minOf(length, 1024L).toInt())
+            reader.readFully(head)
+            val tail = ByteArray(minOf(length, 4096L).toInt())
+            reader.seek(length - tail.size)
+            reader.readFully(tail)
+            head.toString(Charsets.US_ASCII).contains("%PDF-") &&
+                tail.toString(Charsets.US_ASCII).trimEnd().endsWith("%%EOF")
+        }
 
     /** Per-page text for in-book search (bundled books only). */
     fun pageText(ctx: Context, bookId: String): List<String>? = try {
@@ -258,36 +307,115 @@ object Data {
         }
     }
 
-    fun bundledNews(ctx: Context): Pair<List<NewsItem>, String> = parseNews(readAsset(ctx, "news.json"))
+    fun bundledNews(ctx: Context): Pair<List<NewsItem>, String> =
+        decodeNews(readAsset(ctx, "news.json"))?.let { it.items to it.channel }
+            ?: (emptyList<NewsItem>() to "HJ PeaceTV")
 
-    fun remoteNews(): Pair<List<NewsItem>, String>? {
-        val json = httpGet(NEWS_URL) ?: return null
-        return try {
-            parseNews(json).takeIf { it.first.isNotEmpty() }
-        } catch (e: Exception) {
-            null
+    // Compatibility until the view switches to the persisted NewsRefresh repository.
+    fun remoteNews(): Pair<List<NewsItem>, String>? =
+        fetchNewsDigest()?.let { it.items to it.channel }
+
+    internal fun fetchNewsDigest(): NewsDigest? =
+        readNewsSource(NEWS_URL)?.let(::decodeNews)?.takeIf { it.items.isNotEmpty() }
+
+    internal fun fetchOfficialNews(): List<NewsItem>? =
+        readNewsSource(
+            "https://www.youtube.com/feeds/videos.xml?channel_id=UCKBcbApQ73-PJJfF77Dz4EQ",
+        )?.let(::parseOfficialNews)?.takeIf { it.isNotEmpty() }
+
+    /** Limit response size; a broken server must not exhaust the app's memory. */
+    private fun readNewsSource(url: String): String? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 6000
+        conn.readTimeout = 9000
+        conn.setRequestProperty("Accept", "application/atom+xml, application/json, text/xml")
+        try {
+            if (conn.responseCode != 200) return null
+            conn.inputStream.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (output.size() + n > 1024 * 1024) return null
+                    output.write(buffer, 0, n)
+                }
+                output.toString("UTF-8")
+            }
+        } finally {
+            conn.disconnect()
         }
-    }
+    }.getOrNull()
 
-    private fun parseNews(raw: String): Pair<List<NewsItem>, String> {
+    internal data class NewsDigest(
+        val items: List<NewsItem>, val channel: String, val updatedAtMillis: Long?,
+    )
+
+    internal fun decodeNews(raw: String): NewsDigest? = runCatching {
         val root = JSONObject(raw)
-        val channel = root.optJSONObject("channel")?.optString("title").orEmpty().ifBlank { "HJ PeaceTV" }
+        val channel = root.optJSONObject("channel")?.optString("title")
+            .orEmpty().ifBlank { "HJ PeaceTV" }
         val arr = root.optJSONArray("items") ?: JSONArray()
         val items = buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                add(
-                    NewsItem(
-                        title = o.optString("title"),
-                        id = o.optString("id"),
-                        date = o.optString("date"),
-                        views = o.optLong("views", 0),
-                    )
-                )
+                val id = o.optString("id")
+                val title = o.optString("title")
+                val date = o.optString("date")
+                if (!isEnglishEdition(title, id) || date.isBlank()) continue
+                add(NewsItem(title, id, date, o.optLong("views", 0)))
             }
         }
-        return items to channel
-    }
+        val updatedAt = newsTimestampMillis(root.optString("updated"))
+        NewsDigest(items, channel, updatedAt)
+    }.getOrNull()
+
+    internal fun newsTimestampMillis(value: String): Long? = runCatching {
+        // Both sources emit ISO 8601 UTC, optionally with fractions. Keep offset support, too.
+        val timestamp = value.replace(Regex("""\.\d+(?=Z|[+-]\d{2}:\d{2}$)"""), "")
+        if (!Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$""").matches(timestamp)) return null
+        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+            isLenient = false
+        }.parse(timestamp)?.time
+    }.getOrNull()
+
+    private val newsTitlePattern = Regex(
+        """^HJ Global News[\s\d.,()/–—-]+$""", RegexOption.IGNORE_CASE,
+    )
+    private val newsVideoIdPattern = Regex("[A-Za-z0-9_-]{11}")
+    private fun isEnglishEdition(title: String, id: String): Boolean =
+        newsVideoIdPattern.matches(id) && newsTitlePattern.matches(title.trim())
+
+    internal fun parseOfficialNews(xml: String): List<NewsItem>? = runCatching {
+        // Atom never declares a DTD. Reject it before constructing the document.
+        if (xml.contains("<!DOCTYPE", ignoreCase = true)) return null
+        val atom = "http://www.w3.org/2005/Atom"
+        val yt = "http://www.youtube.com/xml/schemas/2015"
+        val media = "http://search.yahoo.com/mrss/"
+        val root = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isExpandEntityReferences = false
+        }.newDocumentBuilder().apply {
+            setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
+        }.parse(org.xml.sax.InputSource(java.io.StringReader(xml))).documentElement
+        if (root.localName != "feed" || root.namespaceURI != atom) return null
+        val entries = root.getElementsByTagNameNS(atom, "entry")
+        buildList {
+            for (i in 0 until entries.length) {
+                val entry = entries.item(i) as? org.w3c.dom.Element ?: continue
+                fun value(ns: String, tag: String): String =
+                    entry.getElementsByTagNameNS(ns, tag).item(0)?.textContent.orEmpty().trim()
+                val title = value(atom, "title")
+                val id = value(yt, "videoId")
+                val date = value(atom, "published")
+                if (!isEnglishEdition(title, id) || date.isBlank()) continue
+                val stats = entry.getElementsByTagNameNS(media, "statistics").item(0) as? org.w3c.dom.Element
+                val views = stats?.getAttribute("views")?.toLongOrNull() ?: 0
+                add(NewsItem(title, id, date, views))
+            }
+        }
+    }.getOrNull()
 
     /** Structured, searchable text book (currently the Divine Principle). */
     fun structuredBook(ctx: Context, asset: String): StructuredBook? = try {

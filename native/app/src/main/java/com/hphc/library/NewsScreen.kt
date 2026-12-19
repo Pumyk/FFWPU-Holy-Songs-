@@ -1,61 +1,44 @@
 package com.hphc.library
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-private fun prettyDate(iso: String): String = try {
+private fun newsDate(iso: String): String = runCatching {
     val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
-    val date = parser.parse(iso) ?: return iso.take(10)
-    SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(date)
-} catch (_: Exception) {
-    iso.take(10)
-}
+    val date = parser.parse(iso) ?: return@runCatching iso.take(10)
+    SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(date)
+}.getOrDefault(iso.take(10))
 
-/** 1 240 -> "1.2K", 3 400 000 -> "3.4M". */
-private fun prettyViews(views: Long): String = when {
-    views >= 1_000_000 -> String.format(Locale.US, "%.1fM views", views / 1_000_000f)
-    views >= 1_000 -> String.format(Locale.US, "%.1fK views", views / 1_000f)
-    views > 0 -> "$views views"
-    else -> ""
-}
-
-/**
- * HJ Global News: each edition opens in the in-app player (YouTubeScreen)
- * instead of bouncing the viewer out to the YouTube app. Pull down to
- * refresh; editions you have already watched are marked.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewsScreen(
@@ -65,141 +48,114 @@ fun NewsScreen(
     watched: Set<String>,
     onRefresh: () -> Unit,
     onPlay: (NewsItem) -> Unit,
+    refreshFailed: Boolean = false,
 ) {
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize(),
-    ) {
+    val colors = MaterialTheme.colorScheme
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text(
-                    "HJ Global News",
-                    fontFamily = Lora,
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
-                )
-                Text(
-                    if (refreshing) "Refreshing…" else "Tap an edition to watch · $channel",
-                    fontFamily = Ui,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .padding(top = 2.dp, bottom = 12.dp)
-                        .clickable { onRefresh() },
-                )
-            }
-            if (items.isEmpty()) {
-                item {
-                    Text(
-                        "No editions loaded yet. Pull down, or tap the line above, to refresh.",
-                        fontFamily = Ui,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("HJ Global News", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+                        Text(channel, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                    FilledTonalIconButton(onClick = onRefresh, enabled = !refreshing) {
+                        Icon(Icons.Default.Refresh, "Check for new editions")
+                    }
                 }
             }
-            items(items, key = { it.id }) { n ->
-                val latest = n == items.firstOrNull()
-                val seen = watched.contains(n.id)
-                Surface(
-                    color = if (latest) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlay(n) },
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    prettyDate(n.date).uppercase(Locale.getDefault()),
-                                    fontFamily = Ui,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.1.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                if (seen) {
-                                    Spacer(Modifier.width(7.dp))
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surface,
-                                        shape = CircleShape,
-                                    ) {
-                                        Row(
-                                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(9.dp),
-                                            )
-                                            Spacer(Modifier.width(3.dp))
-                                            Text(
-                                                "WATCHED",
-                                                fontFamily = Ui,
-                                                fontSize = 8.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 0.6.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                n.title,
-                                fontFamily = Lora,
-                                fontSize = if (latest) 17.5.sp else 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = if (latest) 23.sp else 21.sp,
-                            )
-                            if (n.views > 0) {
-                                Text(
-                                    prettyViews(n.views),
-                                    fontFamily = Ui,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 3.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(50),
+            if (refreshFailed && !refreshing) item {
+                Text(
+                    if (items.isEmpty()) "Couldn’t check for editions. Check your connection and try again."
+                    else "Couldn’t check for updates. Showing saved editions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            val latest = items.firstOrNull()
+            if (latest == null) {
+                if (!refreshing && !refreshFailed) item {
+                    Text("No editions available yet.", style = MaterialTheme.typography.bodyLarge)
+                }
+            } else {
+                item(key = "featured-${latest.id}") {
+                    FeaturedEdition(latest, watched.contains(latest.id), onClick = { onPlay(latest) })
+                }
+                if (items.size > 1) item {
+                    Text("Previous editions", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                }
+                items(items.drop(1), key = { it.id }) { edition ->
+                    Surface(
+                        onClick = { onPlay(edition) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        color = colors.surface,
+                    ) {
+                        Row(
+                            Modifier.padding(13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    "Play in app",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(Modifier.width(3.dp))
+                            Box(Modifier.size(42.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.PlayArrow, null, tint = colors.onPrimaryContainer)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(edition.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    if (seen) "Again" else "Watch",
-                                    fontFamily = Ui,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    listOf(newsDate(edition.date), if (edition.id in watched) "Opened" else "").filter(String::isNotBlank).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedEdition(edition: NewsItem, seen: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val cover by produceState<ImageBitmap?>(null, edition.id) {
+        value = withContext(Dispatchers.IO) {
+            Data.thumbFile(context, edition.id)?.let { BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() }
+        }
+    }
+    Surface(
+        color = colors.surface,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        onClick = onClick,
+    ) {
+        Column {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(16f / 8f).background(
+                    Brush.linearGradient(listOf(Color(0xFF57422E), Color(0xFF241B14))),
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                cover?.let { Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+                Box(Modifier.size(56.dp).background(Color(0xEF211A14), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(30.dp), tint = Color.White)
+                }
+            }
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("LATEST EDITION", style = MaterialTheme.typography.labelSmall, color = colors.primary, fontWeight = FontWeight.Bold)
+                Text(edition.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOf(newsDate(edition.date), if (seen) "Opened" else "").filter(String::isNotBlank).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
             }
         }
     }

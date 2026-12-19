@@ -142,7 +142,7 @@ class LibraryPrefs(ctx: Context) {
             sp.edit().putBoolean(KEY_HIDE_CHORUS, value).apply()
         }
 
-    /** Pledge typeface: false = Lora serif, true = Plus Jakarta Sans. */
+    /** Pledge typeface: false = legacy preference, retained for upgrades. */
     var pledgeSans: Boolean
         get() = sp.getBoolean(KEY_PLEDGE_SANS, false)
         set(value) {
